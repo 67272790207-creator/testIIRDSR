@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ระบบพิจารณาอนุมัติสินเชื่อ (IIR & DSR)</title>
+    
+    <!-- โหลด Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- ตั้งค่า Import Map เพื่อแก้ไขปัญหา react/jsx-runtime -->
+    <script type="importmap">
+    {
+        "imports": {
+            "react": "https://esm.sh/react@18",
+            "react-dom/client": "https://esm.sh/react-dom@18/client",
+            "react/jsx-runtime": "https://esm.sh/react@18/jsx-runtime"
+        }
+    }
+    </script>
+    
+    <!-- โหลด Babel สำหรับแปลง JSX -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <!-- ตั้งค่าฟอนต์ภาษาไทย -->
+    <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;500;600&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Kanit', sans-serif; }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800">
+    <div id="root"></div>
+
+    <!-- ใช้ data-type="module" ควบคู่กับ Import Map -->
+    <script type="text/babel" data-type="module">
+        import React, { useState, useEffect } from 'react';
+        import { createRoot } from 'react-dom/client';
+
+        // --- เตรียมไอคอนแทนการใช้ lucide-react ---
+        const Calculator = ({ size=24, className="" }) => (<svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="4" y="2" width="16" height="20" rx="2" ry="2"></rect><line x1="8" y1="6" x2="16" y2="6"></line><line x1="16" y1="14" x2="16" y2="18"></line><path d="M16 10h.01"></path><path d="M12 10h.01"></path><path d="M8 10h.01"></path><path d="M12 14h.01"></path><path d="M8 14h.01"></path><path d="M12 18h.01"></path><path d="M8 18h.01"></path></svg>);
+        const CheckCircle2 = ({ className="" }) => (<svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>);
+        const XCircle = ({ className="" }) => (<svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg>);
+        const AlertCircle = ({ className="" }) => (<svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>);
+        const User = ({ className="" }) => (<svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>);
+        const FileText = ({ className="" }) => (<svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>);
+        const DollarSign = ({ className="" }) => (<svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="1" x2="12" y2="23"></line><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>);
+
+        // --- ส่วนประกอบหลักของแอป ---
+        function App() {
+          const [role, setRole] = useState('borrower'); 
+          const [ncbCheck, setNcbCheck] = useState(true);
+          
+          const [netIncome, setNetIncome] = useState('');
+          const [otherIncome, setOtherIncome] = useState('');
+          const [currentInstallment, setCurrentInstallment] = useState('');
+          const [companyDebt, setCompanyDebt] = useState('');
+          const [ncbDebt, setNcbDebt] = useState('');
+          const [slipDebt, setSlipDebt] = useState('');
+          const [informalDebt, setInformalDebt] = useState('');
+          const [otherDebt, setOtherDebt] = useState('');
+
+          const [results, setResults] = useState({
+            iir: 0,
+            iirPass: false,
+            totalDebt: 0,
+            dsr: 0,
+            dsrPass: false,
+            maxDsrAllowed: 80,
+            isApproved: false
+          });
+
+          const handleNumberChange = (setter) => (e) => {
+            const value = e.target.value.replace(/[^0-9.]/g, '');
+            setter(value);
+          };
+
+          useEffect(() => {
+            const income = parseFloat(netIncome) || 0;
+            const otherInc = parseFloat(otherIncome) || 0;
+            const totalIncome = income + otherInc;
+            
+            const currentInst = parseFloat(currentInstallment) || 0;
+            const compDebt = parseFloat(companyDebt) || 0;
+            const ncb = ncbCheck ? (parseFloat(ncbDebt) || 0) : 0;
+            const slip = parseFloat(slipDebt) || 0;
+            const informal = parseFloat(informalDebt) || 0;
+            const other = parseFloat(otherDebt) || 0;
+
+            let iirValue = 0;
+            let iirIsPass = false;
+            if (currentInst > 0) {
+              iirValue = totalIncome / currentInst;
+              iirIsPass = iirValue >= 2;
+            }
+
+            const totalDbt = currentInst + compDebt + ncb + slip + informal + other;
+            
+            let dsrValue = 0;
+            if (totalIncome > 0) {
+              dsrValue = (totalDbt / totalIncome) * 100;
+            }
+
+            let maxDsr = 80;
+            if (role === 'borrower') {
+              maxDsr = 80;
+            } else if (role === 'guarantor') {
+              maxDsr = ncbCheck ? 80 : 50;
+            }
+
+            const dsrIsPass = totalIncome > 0 && dsrValue <= maxDsr;
+            const approved = iirIsPass && dsrIsPass;
+
+            setResults({
+              iir: iirValue,
+              iirPass: iirIsPass,
+              totalDebt: totalDbt,
+              dsr: dsrValue,
+              dsrPass: dsrIsPass,
+              maxDsrAllowed: maxDsr,
+              isApproved: approved
+            });
+
+          }, [role, ncbCheck, netIncome, otherIncome, currentInstallment, companyDebt, ncbDebt, slipDebt, informalDebt, otherDebt]);
+
+          const formatNumber = (num) => {
+            if (!num) return '0.00';
+            return Number(num).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+          };
+
+          return (
+            <div className="min-h-screen py-8 px-4">
+              <div className="max-w-4xl mx-auto space-y-6">
+                
+                {/* Header */}
+                <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-6 flex items-center space-x-4">
+                  <div className="bg-blue-100 p-3 rounded-xl text-blue-600">
+                    <Calculator size={32} />
+                  </div>
+                  <div>
+                    <h1 className="text-2xl font-bold text-slate-900">ระบบพิจารณาอนุมัติสินเชื่อ (IIR & DSR)</h1>
+                    <p className="text-slate-500">ประเมินภาระหนี้และรายได้ตามเกณฑ์ของบริษัท</p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                  
+                  {/* Left Column: Input Form */}
+                  <div className="lg:col-span-2 space-y-6">
+                    
+                    {/* Section 1: Basic Info */}
+                    <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-6">
+                      <h2 className="text-lg font-bold mb-4 flex items-center text-slate-800">
+                        <User className="w-5 h-5 mr-2 text-blue-500" />
+                        1. ข้อมูลเบื้องต้น
+                      </h2>
+                      
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                        <div>
+                          <label className="block text-sm font-medium text-slate-700 mb-2">ประเภทบุคคล</label>
+                          <div className="flex space-x-4">
+                            <label className="flex items-center space-x-2 cursor-pointer">
+                              <input 
+                                type="radio" name="role" value="borrower" 
+                                checked={role === 'borrower'} onChange={(e) => setRole(e.target.value)}
+                                className="w-4 h-4 text-blue-600"
+                              />
+                              <span>ผู้กู้</span>
+                            </label>
+                            <label className="flex items-center space-x-2 cursor-pointer">
+                              <input 
+                                type="radio" name="role" value="guarantor" 
+                                checked={role === 'guarantor'} onChange={(e) => setRole(e.target.value)}
+                                className="w-4 h-4 text-blue-600"
+                              />
+                              <span>ผู้ค้ำฯ</span>
+                            </label>
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-sm font-medium text-slate-700 mb-2">การตรวจเช็ค NCB</label>
+                          <div className="flex space-x-4">
+                            <label className="flex items-center space-x-2 cursor-pointer">
+                              <input 
+                                type="radio" name="ncbCheck" checked={ncbCheck === true}
+                                onChange={() => setNcbCheck(true)} className="w-4 h-4 text-blue-600"
+                              />
+                              <span>ตรวจเช็ค</span>
+                            </label>
+                            <label className="flex items-center space-x-2 cursor-pointer">
+                              <input 
+                                type="radio" name="ncbCheck" checked={ncbCheck === false}
+                                onChange={() => setNcbCheck(false)} className="w-4 h-4 text-blue-600"
+                              />
+                              <span>ไม่ตรวจเช็ค</span>
+                            </label>
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-sm font-medium text-slate-700 mb-1">ค่างวดขอใหม่ (บาท)</label>
+                          <input 
+                            type="text" value={currentInstallment} onChange={handleNumberChange(setCurrentInstallment)}
+                            placeholder="เช่น 7800"
+                            className="w-full p-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none mt-1"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Section 2: Financial Info */}
+                    <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-6">
+                      <h2 className="text-lg font-bold mb-4 flex items-center text-slate-800">
+                        <DollarSign className="w-5 h-5 mr-2 text-green-500" />
+                        2. ข้อมูลรายได้
+                      </h2>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                          <label className="block text-sm font-medium text-slate-700 mb-1">รายได้สุทธิ (บาท)</label>
+                          <input 
+                            type="text" value={netIncome} onChange={handleNumberChange(setNetIncome)}
+                            placeholder="เช่น 30000"
+                            className="w-full p-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-sm font-medium text-slate-700 mb-1">รายได้อื่นๆ (บาท)</label>
+                          <input 
+                            type="text" value={otherIncome} onChange={handleNumberChange(setOtherIncome)}
+                            placeholder="เช่น 5000"
+                            className="w-full p-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Section 3: Debts */}
+                    <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-6">
+                      <h2 className="text-lg font-bold mb-4 flex items-center text-slate-800">
+                        <FileText className="w-5 h-5 mr-2 text-rose-500" />
+                        3. ภาระหนี้สินอื่นๆ (ถ้ามี)
+                      </h2>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                          <label className="block text-sm text-slate-600 mb-1">ภาระหนี้เดิมกับบริษัท (บาท)</label>
+                          <input 
+                            type="text" value={companyDebt} onChange={handleNumberChange(setCompanyDebt)}
+                            className="w-full p-2 border border-slate-200 rounded-lg focus:ring-1 focus:ring-blue-500 outline-none"
+                          />
+                        </div>
+                        
+                        {ncbCheck && (
+                          <div>
+                            <label className="block text-sm text-slate-600 mb-1">ภาระหนี้ใน NCB (บาท)</label>
+                            <input 
+                              type="text" value={ncbDebt} onChange={handleNumberChange(setNcbDebt)}
+                              className="w-full p-2 border border-slate-200 rounded-lg focus:ring-1 focus:ring-blue-500 outline-none"
+                            />
+                          </div>
+                        )}
+                        
+                        <div>
+                          <label className="block text-sm text-slate-600 mb-1">ภาระหนี้จากสลิปเงินเดือน (บาท)</label>
+                          <input 
+                            type="text" value={slipDebt} onChange={handleNumberChange(setSlipDebt)}
+                            className="w-full p-2 border border-slate-200 rounded-lg focus:ring-1 focus:ring-blue-500 outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-sm text-slate-600 mb-1">ภาระหนี้นอกระบบ (บาท)</label>
+                          <input 
+                            type="text" value={informalDebt} onChange={handleNumberChange(setInformalDebt)}
+                            className="w-full p-2 border border-slate-200 rounded-lg focus:ring-1 focus:ring-blue-500 outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-sm text-slate-600 mb-1">ภาระหนี้อื่นๆ ที่สืบทราบได้ (บาท)</label>
+                          <input 
+                            type="text" value={otherDebt} onChange={handleNumberChange(setOtherDebt)}
+                            className="w-full p-2 border border-slate-200 rounded-lg focus:ring-1 focus:ring-blue-500 outline-none"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                  </div>
+
+                  {/* Right Column: Results */}
+                  <div className="space-y-6">
+                    
+                    {/* Final Decision Card */}
+                    <div className={`rounded-2xl p-6 shadow-sm border ${results.isApproved ? 'bg-green-50 border-green-200' : 'bg-red-50 border-red-200'}`}>
+                      <h2 className="text-center text-sm font-semibold mb-2 text-slate-600 uppercase tracking-wider">ผลการพิจารณาเบื้องต้น</h2>
+                      <div className="flex flex-col items-center justify-center">
+                        {results.isApproved ? (
+                          <React.Fragment>
+                            <CheckCircle2 className="w-16 h-16 text-green-500 mb-2" />
+                            <span className="text-2xl font-bold text-green-700">ผ่านเกณฑ์</span>
+                          </React.Fragment>
+                        ) : (
+                          <React.Fragment>
+                            <XCircle className="w-16 h-16 text-red-500 mb-2" />
+                            <span className="text-2xl font-bold text-red-700">ไม่ผ่านเกณฑ์</span>
+                          </React.Fragment>
+                        )}
+                      </div>
+                      {(!(netIncome || otherIncome) || !currentInstallment) && (
+                        <p className="text-xs text-center mt-4 text-slate-500">* กรุณากรอกรายได้และค่างวด</p>
+                      )}
+                    </div>
+
+                    {/* Metrics Details */}
+                    <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-6 space-y-6">
+                      
+                      {/* IIR Result */}
+                      <div>
+                        <div className="flex justify-between items-center mb-2">
+                          <h3 className="font-bold text-slate-800 flex items-center">
+                            IIR <span className="text-xs font-normal text-slate-500 ml-2">(ต้อง {'>='} 2 เท่า)</span>
+                          </h3>
+                          <span className={`px-2 py-1 rounded-md text-xs font-bold ${results.iirPass ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
+                            {results.iirPass ? 'ผ่าน' : 'ไม่ผ่าน'}
+                          </span>
+                        </div>
+                        <div className="text-3xl font-bold text-slate-900 mb-1">
+                          {results.iir.toFixed(2)} <span className="text-sm font-medium text-slate-500">เท่า</span>
+                        </div>
+                        <div className="w-full bg-slate-100 rounded-full h-2">
+                          <div 
+                            className={`h-2 rounded-full ${results.iirPass ? 'bg-green-500' : 'bg-red-500'}`} 
+                            style={{ width: `${Math.min((results.iir / 4) * 100, 100)}%` }}
+                          ></div>
+                        </div>
+                      </div>
+
+                      <hr className="border-slate-100" />
+
+                      {/* DSR Result */}
+                      <div>
+                        <div className="flex justify-between items-center mb-2">
+                          <h3 className="font-bold text-slate-800 flex items-center">
+                            DSR <span className="text-xs font-normal text-slate-500 ml-2">(ต้อง {'<='} {results.maxDsrAllowed}%)</span>
+                          </h3>
+                          <span className={`px-2 py-1 rounded-md text-xs font-bold ${results.dsrPass ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
+                            {results.dsrPass ? 'ผ่าน' : 'ไม่ผ่าน'}
+                          </span>
+                        </div>
+                        <div className="text-3xl font-bold text-slate-900 mb-1">
+                          {results.dsr.toFixed(2)}%
+                        </div>
+                        <div className="w-full bg-slate-100 rounded-full h-2">
+                          <div 
+                            className={`h-2 rounded-full ${results.dsrPass ? 'bg-green-500' : 'bg-red-500'}`} 
+                            style={{ width: `${Math.min(results.dsr, 100)}%` }}
+                          ></div>
+                        </div>
+                        
+                        <div className="mt-4 p-3 bg-slate-50 rounded-lg border border-slate-100">
+                          <div className="text-xs text-slate-500 mb-1">สรุปภาระหนี้รวมทั้งหมด:</div>
+                          <div className="text-lg font-bold text-rose-600">
+                            ฿ {formatNumber(results.totalDebt)}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Logic Hint */}
+                      <div className="flex items-start p-3 bg-blue-50 text-blue-800 rounded-lg text-xs leading-relaxed">
+                        <AlertCircle className="w-4 h-4 mr-2 flex-shrink-0 mt-0.5" />
+                        <p>
+                          เงื่อนไขปัจจุบัน: {role === 'borrower' ? 'ผู้กู้' : 'ผู้ค้ำประกัน'} 
+                          ({ncbCheck ? 'เช็ค NCB' : 'ไม่เช็ค NCB'}) 
+                          เพดานภาระหนี้ DSR สูงสุดถูกกำหนดไว้ที่ <strong>{results.maxDsrAllowed}%</strong>
+                        </p>
+                      </div>
+
+                    </div>
+                  </div>
+                </div>
+
+              </div>
+            </div>
+          );
+        }
+
+        // --- Render แยกลง Root ---
+        const root = createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
